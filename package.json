@@ -7,6 +7,7 @@
     "start": "node index.js",
     "dev": "node --watch index.js",
     "open-retros": "node scripts/open-retros.js",
+    "close-retros-before": "node scripts/close-retros-before.js",
     "insights": "node insights-server.js"
   },
   "engines": {

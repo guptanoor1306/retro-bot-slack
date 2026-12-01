@@ -29,7 +29,7 @@ const {
   buildFillRetroModal,
   parseCreateRetroSubmission,
   parseFillRetroSubmission,
-  validateSocialFillSubmission,
+  validateFillRetroSubmission,
   buildRetroScheduledSuccessView,
   SOCIAL_PLATFORM_PICK_ACTION,
   PLATFORM_PICK_CALLBACK,
@@ -296,6 +296,14 @@ function registerHandlers(app) {
         return;
       }
 
+      if (retro.status === 'closed') {
+        await client.chat.postEphemeral({
+          channel: body.user.id,
+          user: body.user.id,
+          text: 'This retro was closed and cannot be opened.',
+        });
+        return;
+      }
       if (retro.status !== 'scheduled') {
         await client.chat.postMessage({
           channel: body.user.id,
@@ -379,17 +387,8 @@ function registerHandlers(app) {
   async function handleFillSubmit({ ack, body, view, client, platform }) {
     const data = parseFillRetroSubmission(view);
 
-    if (platform === 'social') {
-      const errors = validateSocialFillSubmission(view);
-      if (Object.keys(errors).length > 0) {
-        await ack({ response_action: 'errors', errors });
-        return;
-      }
-    } else if (!data.good || !data.bad || !data.action_items) {
-      const errors = {};
-      if (!data.good) errors.good_block = 'Please describe what was good';
-      if (!data.bad) errors.bad_block = 'Please describe what was bad';
-      if (!data.action_items) errors.action_items_block = 'Please add action items';
+    const errors = validateFillRetroSubmission(view);
+    if (Object.keys(errors).length > 0) {
       await ack({ response_action: 'errors', errors });
       return;
     }
@@ -412,6 +411,9 @@ function registerHandlers(app) {
         return;
       }
 
+      const fileRefs = parseUploadedFilesFromView(view.state.values);
+      const images = await resolveSlackUploadedImages(client, fileRefs);
+
       const response = {
         response_id: generateId('resp'),
         retro_id: data.retro_id,
@@ -419,7 +421,8 @@ function registerHandlers(app) {
         user_slack_id: data.user_slack_id,
         good: data.good,
         bad: data.bad,
-        action_items: data.action_items,
+        action_items: '',
+        images_json: JSON.stringify(images),
         analytics_json: data.analytics_json || '',
         submitted_at: nowISO(),
       };

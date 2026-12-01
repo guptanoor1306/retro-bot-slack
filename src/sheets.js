@@ -15,7 +15,7 @@ const RETROS_HEADERS = [
 
 const RESPONSES_HEADERS = [
   'response_id', 'retro_id', 'role', 'user_slack_id',
-  'good', 'bad', 'action_items', 'analytics_json', 'submitted_at',
+  'good', 'bad', 'action_items', 'images_json', 'analytics_json', 'submitted_at',
 ];
 
 const MAPPINGS_HEADERS = [

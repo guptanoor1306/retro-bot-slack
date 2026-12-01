@@ -1,3 +1,4 @@
+const { formatImagesForSlack } = require('./retroImages');
 const {
   getPodMemberSlots,
   formatMemberLabel,
@@ -103,7 +104,7 @@ function buildFillRetroDmMessage(retro, role, { reminderRound = 0 } = {}) {
             intro,
             `*IP:* ${retro.ip_name}`,
             `*You are:* ${memberLabel}`,
-            'Please share what was good, what was bad, and your action items.',
+            'Please share what worked, what didn\'t work, and optionally attach up to 5 images.',
           ].join('\n'),
         },
       },
@@ -174,29 +175,31 @@ function buildResponseThreadMessage(role, response, retro = null) {
     },
   ];
 
-  if (retro && isSocialRetro(retro)) {
-    blocks.push({
-      type: 'section',
-      text: {
-        type: 'mrkdwn',
-        text: `*Analytics*\n${formatAnalyticsSummary(response, retro)}`,
-      },
-    });
-  }
-
+  const imageLine = formatImagesForSlack(response.images_json);
   blocks.push(
     {
       type: 'section',
       fields: [
-        { type: 'mrkdwn', text: `*What was good?*\n${response.good}` },
-        { type: 'mrkdwn', text: `*What was bad?*\n${response.bad}` },
+        { type: 'mrkdwn', text: `*What worked*\n${response.good}` },
+        { type: 'mrkdwn', text: `*What didn't work*\n${response.bad}` },
       ],
     },
-    {
-      type: 'section',
-      text: { type: 'mrkdwn', text: `*Action Items*\n${response.action_items}` },
-    },
   );
+  if (imageLine) {
+    blocks.push({
+      type: 'section',
+      text: { type: 'mrkdwn', text: `*Images*\n${imageLine}` },
+    });
+  }
+  if (retro && isSocialRetro(retro) && response.analytics_json) {
+    blocks.push({
+      type: 'section',
+      text: {
+        type: 'mrkdwn',
+        text: `*Analytics (legacy)*\n${formatAnalyticsSummary(response, retro)}`,
+      },
+    });
+  }
 
   return {
     text: `${memberLabel} retro submitted`,
@@ -206,10 +209,10 @@ function buildResponseThreadMessage(role, response, retro = null) {
 
 function buildRetroCompleteMessage(retro, responses) {
   const slots = getPodMemberSlots(retro);
-  const actionSummary = slots.map((slot) => {
+  const workedSummary = slots.map((slot) => {
     const resp = responses.find((r) => r.role === slot.role);
-    const items = resp?.action_items || '_No action items submitted_';
-    return `*${slot.label}:* ${items}`;
+    const text = resp?.good?.trim() || '_Nothing submitted_';
+    return `*${slot.label}:* ${text}`;
   }).join('\n');
 
   return {
@@ -223,8 +226,8 @@ function buildRetroCompleteMessage(retro, responses) {
             `*Retro complete:* ${retro.video_name}`,
             `All ${slots.length} POD member retros have been submitted.`,
             '',
-            '*Action Items Summary:*',
-            actionSummary,
+            '*What worked (summary):*',
+            workedSummary,
           ].join('\n'),
         },
       },

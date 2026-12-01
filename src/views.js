@@ -308,6 +308,45 @@ function buildSocialAnalyticsBlocks(socialPlatform, contentType) {
   return blocks;
 }
 
+function buildRetroQuestionBlocks() {
+  return [
+    {
+      type: 'input',
+      block_id: 'good_block',
+      label: { type: 'plain_text', text: 'What worked' },
+      element: {
+        type: 'plain_text_input',
+        action_id: 'good',
+        multiline: true,
+        placeholder: { type: 'plain_text', text: 'What went well? (paragraph)' },
+      },
+    },
+    {
+      type: 'input',
+      block_id: 'bad_block',
+      label: { type: 'plain_text', text: "What didn't work" },
+      element: {
+        type: 'plain_text_input',
+        action_id: 'bad',
+        multiline: true,
+        placeholder: { type: 'plain_text', text: 'What could have been better? (paragraph)' },
+      },
+    },
+    {
+      type: 'input',
+      block_id: 'images_block',
+      optional: true,
+      label: { type: 'plain_text', text: 'Upload images (optional, up to 5)' },
+      element: {
+        type: 'file_input',
+        action_id: 'images_upload',
+        filetypes: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+        max_files: 5,
+      },
+    },
+  ];
+}
+
 function buildFillYoutubeRetroModal({ retroId, role, userSlackId, videoName, channelId, threadTs }) {
   const memberLabel = formatMemberLabel(role);
 
@@ -333,39 +372,7 @@ function buildFillYoutubeRetroModal({ retroId, role, userSlackId, videoName, cha
           text: `*Video:* ${videoName}\n*You are:* ${memberLabel}`,
         },
       },
-      {
-        type: 'input',
-        block_id: 'good_block',
-        label: { type: 'plain_text', text: 'What was good?' },
-        element: {
-          type: 'plain_text_input',
-          action_id: 'good',
-          multiline: true,
-          placeholder: { type: 'plain_text', text: 'What went well on this video?' },
-        },
-      },
-      {
-        type: 'input',
-        block_id: 'bad_block',
-        label: { type: 'plain_text', text: 'What was bad?' },
-        element: {
-          type: 'plain_text_input',
-          action_id: 'bad',
-          multiline: true,
-          placeholder: { type: 'plain_text', text: 'What could have been better?' },
-        },
-      },
-      {
-        type: 'input',
-        block_id: 'action_items_block',
-        label: { type: 'plain_text', text: 'Action Items' },
-        element: {
-          type: 'plain_text_input',
-          action_id: 'action_items',
-          multiline: true,
-          placeholder: { type: 'plain_text', text: 'Concrete next steps for future videos' },
-        },
-      },
+      ...buildRetroQuestionBlocks(),
     ],
   };
 }
@@ -400,41 +407,7 @@ function buildFillSocialRetroModal({
           text: `*Title:* ${videoName}\n*Format:* ${typeLabel}\n*You are:* ${memberLabel}`,
         },
       },
-      ...buildSocialAnalyticsBlocks(socialPlatform, contentType),
-      {
-        type: 'section',
-        text: { type: 'mrkdwn', text: '*Retro questions*' },
-      },
-      {
-        type: 'input',
-        block_id: 'good_block',
-        label: { type: 'plain_text', text: 'What was good?' },
-        element: {
-          type: 'plain_text_input',
-          action_id: 'good',
-          multiline: true,
-        },
-      },
-      {
-        type: 'input',
-        block_id: 'bad_block',
-        label: { type: 'plain_text', text: 'What was bad?' },
-        element: {
-          type: 'plain_text_input',
-          action_id: 'bad',
-          multiline: true,
-        },
-      },
-      {
-        type: 'input',
-        block_id: 'action_items_block',
-        label: { type: 'plain_text', text: 'Action Items' },
-        element: {
-          type: 'plain_text_input',
-          action_id: 'action_items',
-          multiline: true,
-        },
-      },
+      ...buildRetroQuestionBlocks(),
     ],
   };
 }
@@ -491,7 +464,8 @@ function parseFillYoutubeSubmission(view) {
     platform: 'youtube',
     good: values.good_block.good.value.trim(),
     bad: values.bad_block.bad.value.trim(),
-    action_items: values.action_items_block.action_items.value.trim(),
+    action_items: '',
+    images_json: '',
     analytics_json: '',
   };
 }
@@ -499,17 +473,6 @@ function parseFillYoutubeSubmission(view) {
 function parseFillSocialSubmission(view) {
   const values = view.state.values;
   const metadata = JSON.parse(view.private_metadata);
-  const socialPlatform = metadata.social_platform || 'instagram';
-  const contentType = metadata.content_type;
-  const analytics = {};
-
-  for (const metric of getSocialAnalyticsFields(socialPlatform, contentType)) {
-    analytics[metric.key] = values[`${metric.key}_block`]?.[metric.key]?.value?.trim() || '';
-    if (metricRequiresInsight(metric)) {
-      analytics[`${metric.key}_insight`] =
-        values[`${metric.key}_insight_block`]?.[`${metric.key}_insight`]?.value?.trim() || '';
-    }
-  }
 
   return {
     retro_id: metadata.retro_id,
@@ -520,8 +483,9 @@ function parseFillSocialSubmission(view) {
     platform: 'social',
     good: values.good_block.good.value.trim(),
     bad: values.bad_block.bad.value.trim(),
-    action_items: values.action_items_block.action_items.value.trim(),
-    analytics_json: JSON.stringify(analytics),
+    action_items: '',
+    images_json: '',
+    analytics_json: '',
   };
 }
 
@@ -531,26 +495,15 @@ function parseFillRetroSubmission(view) {
   return parseFillYoutubeSubmission(view);
 }
 
-function validateSocialFillSubmission(view) {
-  const metadata = JSON.parse(view.private_metadata || '{}');
+function validateFillRetroSubmission(view) {
   const values = view.state.values;
   const errors = {};
-
-  for (const metric of getSocialAnalyticsFields(metadata.social_platform || 'instagram', metadata.content_type)) {
-    if (!values[`${metric.key}_block`]?.[metric.key]?.value?.trim()) {
-      errors[`${metric.key}_block`] = `${metric.label} is required`;
-    }
-    if (metricRequiresInsight(metric)
-      && !values[`${metric.key}_insight_block`]?.[`${metric.key}_insight`]?.value?.trim()) {
-      errors[`${metric.key}_insight_block`] = `Insight on ${metric.label} is required`;
-    }
+  if (!values.good_block?.good?.value?.trim()) {
+    errors.good_block = 'Please describe what worked';
   }
-  if (!values.good_block?.good?.value?.trim()) errors.good_block = 'Required';
-  if (!values.bad_block?.bad?.value?.trim()) errors.bad_block = 'Required';
-  if (!values.action_items_block?.action_items?.value?.trim()) {
-    errors.action_items_block = 'Required';
+  if (!values.bad_block?.bad?.value?.trim()) {
+    errors.bad_block = "Please describe what didn't work";
   }
-
   return errors;
 }
 
@@ -608,5 +561,5 @@ module.exports = {
   buildRetroScheduledSuccessView,
   parseCreateRetroSubmission,
   parseFillRetroSubmission,
-  validateSocialFillSubmission,
+  validateFillRetroSubmission,
 };
