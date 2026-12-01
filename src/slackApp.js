@@ -13,6 +13,8 @@ const {
   isSocialRetro,
   parseActionValue,
   normalizeSlackTs,
+  slackThreadTsForPost,
+  normalizeSlackChannelId,
 } = require('./utils');
 const {
   createRetro,
@@ -384,8 +386,64 @@ function registerHandlers(app) {
     }
   });
 
+  async function postResponseInThread(client, retro, data, response) {
+    const channelCandidates = [
+      normalizeSlackChannelId(data.channel_id || retro.channel_id),
+      normalizeSlackChannelId(getRetroChannelId(retro)),
+    ].filter((id, i, arr) => id && arr.indexOf(id) === i);
+
+    const threadTs = slackThreadTsForPost(data.thread_ts || retro.thread_ts);
+    if (!threadTs) {
+      throw new Error(`Missing thread_ts for retro ${data.retro_id}`);
+    }
+
+    const payload = buildResponseThreadMessage(data.role, response, retro);
+    let lastError = null;
+
+    for (const channelId of channelCandidates) {
+      try {
+        await client.chat.postMessage({
+          channel: channelId,
+          thread_ts: threadTs,
+          reply_broadcast: false,
+          text: payload.text,
+          blocks: payload.blocks,
+        });
+        return { channelId, threadTs };
+      } catch (error) {
+        lastError = error;
+        logError(`postResponseInThread ${channelId}`, error);
+        try {
+          await client.chat.postMessage({
+            channel: channelId,
+            thread_ts: threadTs,
+            reply_broadcast: false,
+            text: payload.text,
+          });
+          return { channelId, threadTs };
+        } catch (fallbackErr) {
+          lastError = fallbackErr;
+          logError(`postResponseInThread text-only ${channelId}`, fallbackErr);
+        }
+      }
+    }
+    throw lastError || new Error('Could not post to retro thread');
+  }
+
   async function handleFillSubmit({ ack, body, view, client, platform }) {
-    const data = parseFillRetroSubmission(view);
+    let data;
+    try {
+      data = parseFillRetroSubmission(view);
+    } catch (error) {
+      logError('parse fill retro submission', error);
+      await ack({
+        response_action: 'errors',
+        errors: {
+          good_block: 'Could not read your answers. Try submitting again (remove attachments if this keeps failing).',
+        },
+      });
+      return;
+    }
 
     const errors = validateFillRetroSubmission(view);
     if (Object.keys(errors).length > 0) {
@@ -398,7 +456,18 @@ function registerHandlers(app) {
     try {
       const retro = await getRetroById(data.retro_id);
       if (!retro) {
-        logError('fill retro submit', new Error(`Retro not found: ${data.retro_id}`));
+        await client.chat.postMessage({
+          channel: body.user.id,
+          text: 'This retro no longer exists in the sheet.',
+        });
+        return;
+      }
+
+      if (retro.status === 'closed') {
+        await client.chat.postMessage({
+          channel: body.user.id,
+          text: 'This retro is closed. Ask a producer to schedule a new one.',
+        });
         return;
       }
 
@@ -411,8 +480,16 @@ function registerHandlers(app) {
         return;
       }
 
-      const fileRefs = parseUploadedFilesFromView(view.state.values);
-      const images = await resolveSlackUploadedImages(client, fileRefs);
+      let images = [];
+      const fileRefs = parseUploadedFilesFromView(view.state?.values, view);
+      if (fileRefs.length) {
+        try {
+          images = await resolveSlackUploadedImages(client, fileRefs);
+        } catch (error) {
+          logError('resolveSlackUploadedImages', error);
+          images = fileRefs.map((f) => ({ id: f.id, name: f.name || 'image', permalink: '' }));
+        }
+      }
 
       const response = {
         response_id: generateId('resp'),
@@ -429,39 +506,55 @@ function registerHandlers(app) {
 
       await createResponse(response);
 
-      const channelId = data.channel_id || retro.channel_id;
-      const threadTs = normalizeSlackTs(data.thread_ts || retro.thread_ts);
-
-      if (channelId && threadTs && threadTs.includes('.')) {
-        await client.chat.postMessage({
-          channel: channelId,
-          thread_ts: threadTs,
-          reply_broadcast: false,
-          ...buildResponseThreadMessage(data.role, response, retro),
-        });
+      let threadPosted = false;
+      try {
+        const posted = await postResponseInThread(client, retro, data, response);
+        threadPosted = true;
 
         const allResponses = await getResponsesForRetro(data.retro_id);
         const memberCount = getPodMemberSlots(retro).length;
-
         if (allResponses.length === memberCount) {
-          await completeRetro(client, { ...retro, channel_id: channelId, thread_ts: threadTs }, allResponses);
+          await completeRetro(
+            client,
+            { ...retro, channel_id: posted.channelId, thread_ts: posted.threadTs },
+            allResponses,
+          );
         }
-      } else {
-        logError('fill retro submission', new Error(`Missing valid thread_ts for retro ${data.retro_id}`));
+      } catch (error) {
+        logError('fill retro thread post', error);
+        await client.chat.postMessage({
+          channel: body.user.id,
+          text: [
+            `Your answers for *${retro.video_name}* were saved, but I couldn't post in the retro thread.`,
+            'Ask an admin to invite Retro Master to the retro channel, or re-open the retro.',
+            `_Error: ${error.data?.error || error.message || 'unknown'}_`,
+          ].join('\n'),
+        });
       }
 
-      await client.chat.postMessage({
-        channel: body.user.id,
-        text: `Thanks! Your retro for *${retro.video_name}* has been submitted.`,
-      });
+      if (threadPosted) {
+        await client.chat.postMessage({
+          channel: body.user.id,
+          text: `Thanks! Your retro for *${retro.video_name}* was posted in the thread.`,
+        });
+      }
 
       logInfo('Retro response submitted', {
         retro_id: data.retro_id,
         role: data.role,
         platform,
+        thread_posted: threadPosted,
       });
     } catch (error) {
       logError('fill retro submission', error);
+      try {
+        await client.chat.postMessage({
+          channel: body.user.id,
+          text: `Something went wrong saving your retro: ${error.message || 'unknown error'}. Try again or ping the team.`,
+        });
+      } catch (dmErr) {
+        logError('fill retro submission DM', dmErr);
+      }
     }
   }
 

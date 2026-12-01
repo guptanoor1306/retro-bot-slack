@@ -1,10 +1,16 @@
 const { logError } = require('./utils');
 
-function parseUploadedFilesFromView(values) {
+function parseUploadedFilesFromView(values, view) {
   const el = values?.images_block?.images_upload;
-  if (!el) return [];
-  const files = el.files || el.selected_files || [];
-  return (Array.isArray(files) ? files : []).filter((f) => f?.id);
+  const fromState = el ? (el.files || el.selected_files || []) : [];
+  const fromView = view?.files || [];
+  const merged = [...(Array.isArray(fromState) ? fromState : []), ...(Array.isArray(fromView) ? fromView : [])];
+  const seen = new Set();
+  return merged.filter((f) => {
+    if (!f?.id || seen.has(f.id)) return false;
+    seen.add(f.id);
+    return true;
+  });
 }
 
 async function resolveSlackUploadedImages(client, fileRefs = []) {

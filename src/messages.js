@@ -1,4 +1,5 @@
 const { formatImagesForSlack } = require('./retroImages');
+const { escapeSlackMrkdwn, truncateSlackText } = require('./utils');
 const {
   getPodMemberSlots,
   formatMemberLabel,
@@ -176,13 +177,16 @@ function buildResponseThreadMessage(role, response, retro = null) {
   ];
 
   const imageLine = formatImagesForSlack(response.images_json);
+  const worked = truncateSlackText(escapeSlackMrkdwn(response.good));
+  const didnt = truncateSlackText(escapeSlackMrkdwn(response.bad));
   blocks.push(
     {
       type: 'section',
-      fields: [
-        { type: 'mrkdwn', text: `*What worked*\n${response.good}` },
-        { type: 'mrkdwn', text: `*What didn't work*\n${response.bad}` },
-      ],
+      text: { type: 'mrkdwn', text: `*What worked*\n${worked}` },
+    },
+    {
+      type: 'section',
+      text: { type: 'mrkdwn', text: `*What didn't work*\n${didnt}` },
     },
   );
   if (imageLine) {
@@ -201,8 +205,10 @@ function buildResponseThreadMessage(role, response, retro = null) {
     });
   }
 
+  const plain = `${memberLabel} retro submitted.\nWhat worked: ${response.good || '—'}\nWhat didn't work: ${response.bad || '—'}`;
+
   return {
-    text: `${memberLabel} retro submitted`,
+    text: truncateSlackText(plain, 3900),
     blocks,
   };
 }

@@ -413,7 +413,31 @@ function getRetroChannelId(retro) {
 
 function formatThreadTsForSheet(ts) {
   if (!ts) return '';
-  return String(ts);
+  const s = String(ts).trim();
+  if (!s) return '';
+  return s.startsWith("'") ? s : `'${s}`;
+}
+
+function escapeSlackMrkdwn(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/** Slack section text / field soft limits */
+function truncateSlackText(text, max = 2900) {
+  const s = String(text || '');
+  if (s.length <= max) return s;
+  return `${s.slice(0, max - 1)}…`;
+}
+
+function slackThreadTsForPost(ts) {
+  const n = normalizeSlackTs(ts);
+  if (!n) return '';
+  if (n.includes('.')) return n;
+  if (/^\d+$/.test(n)) return `${n}.000000`;
+  return n;
 }
 
 function normalizeSlackChannelId(channelId) {
@@ -492,6 +516,9 @@ module.exports = {
   parseActionValue,
   normalizeSlackTs,
   formatThreadTsForSheet,
+  escapeSlackMrkdwn,
+  truncateSlackText,
+  slackThreadTsForPost,
   slackThreadPermalink,
   normalizeSlackChannelId,
 };
