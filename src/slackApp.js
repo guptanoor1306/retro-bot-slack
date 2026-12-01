@@ -50,6 +50,7 @@ const {
   buildRetroOpenedConfirmation,
   buildPendingRetrosMessage,
 } = require('./messages');
+const { parseUploadedFilesFromView, resolveSlackUploadedImages } = require('./retroImages');
 const { loadPendingRetrosByPlatform } = require('./pendingRetros');
 
 function createSlackApp() {
